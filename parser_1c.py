@@ -118,6 +118,27 @@ def _collect_new_object_modules(obj_spec: str, config_dir: Path) -> list[str]:
     return [p.relative_to(config_dir).as_posix() for p in sorted(obj_dir.rglob("*.bsl"))]
 
 
+def _is_meaningful_diff_block(diff_lines: list[str]) -> bool:
+    if not diff_lines:
+        return True
+    old_c, new_c = [], []
+    for dl in diff_lines:
+        s = dl.strip()
+        if s.startswith("< "):
+            val = s[2:].strip('"').replace("·", "").strip()
+            if val:
+                old_c.append(val)
+        elif s.startswith("> "):
+            val = s[2:].strip('"').replace("·", "").strip()
+            if val:
+                new_c.append(val)
+        elif s.startswith('"'):
+            val = s.strip('"').replace("·", "").strip()
+            if val:
+                new_c.append(val)
+    return old_c != new_c
+
+
 def parse_diff(diff_path: Path, config_dir: Path) -> tuple[dict[str, list[int]], list[str]]:
     changes: dict[str, list[int]] = {}
     meta_changes: list[str] = []
@@ -159,6 +180,17 @@ def parse_diff(diff_path: Path, config_dir: Path) -> tuple[dict[str, list[int]],
     pending_meta_node: str | None = None
     pending_meta_indent: int = -1
     pending_meta_details: list[str] = []
+    pending_range: tuple[int, int] | None = None
+    pending_range_lines: list[str] = []
+
+    def flush_range() -> None:
+        nonlocal pending_range, pending_range_lines
+        if pending_range and current_bsl:
+            if _is_meaningful_diff_block(pending_range_lines):
+                s_l, e_l = pending_range
+                changes[current_bsl].extend(range(s_l, e_l + 1))
+        pending_range = None
+        pending_range_lines = []
 
     def flush_meta() -> None:
         nonlocal pending_meta_node, pending_meta_indent, pending_meta_details
@@ -184,6 +216,7 @@ def parse_diff(diff_path: Path, config_dir: Path) -> tuple[dict[str, list[int]],
 
         m_node = node_re.match(line)
         if m_node:
+            flush_range()
             indent = len(m_node.group(1))
             marker = m_node.group(2)
             label = m_node.group(3).strip()
@@ -216,13 +249,14 @@ def parse_diff(diff_path: Path, config_dir: Path) -> tuple[dict[str, list[int]],
                     parent_ctx = " -> ".join(x[1] for x in stack[1:-1] if "Конфигурация." not in x[1])
                     meta_changes.append(f"Добавлен реквизит формы ({parent_ctx}): `{label}`")
             elif marker == "***":
-                if any(x in label for x in (".Реквизит.", ".Измерение.", ".Ресурс.")):
+                if any(x in label for x in (".Реквизит.", ".Измерение.", ".Ресурс.", ".ТабличнаяЧасть.")) or label.startswith("Реквизит - "):
                     pending_meta_node = label
                     pending_meta_indent = indent
             continue
 
         m_mod = mod_re.match(line)
         if m_mod:
+            flush_range()
             flush_meta()
             indent = len(m_mod.group(1))
             mod_name = m_mod.group(2)
@@ -248,9 +282,12 @@ def parse_diff(diff_path: Path, config_dir: Path) -> tuple[dict[str, list[int]],
         if current_bsl and not in_help:
             m_rng = range_re.match(line)
             if m_rng:
-                start_l, end_l = int(m_rng.group(1)), int(m_rng.group(2))
-                changes[current_bsl].extend(range(start_l, end_l + 1))
+                flush_range()
+                pending_range = (int(m_rng.group(1)), int(m_rng.group(2)))
+            elif pending_range is not None:
+                pending_range_lines.append(line)
 
+    flush_range()
     flush_meta()
     cleaned_changes = {
         k: ([-1] if -1 in v else sorted(set(v)))
@@ -421,9 +458,11 @@ def parse_object_metadata(bsl_rel_path: str, config_dir: Path) -> dict:
 
     form_xmls = list(target_form_dir.rglob("Form.xml")) if target_form_dir else list(obj_dir.rglob("Form.xml"))[:3]
 
+    tracked_tags = ("InputField", "CheckBoxField", "Button", "RadioButtonField", "Table", "SpreadSheetDocumentField")
     for f_xml in form_xmls:
         try:
             f_root = ET.parse(f_xml).getroot()
+            cmd_titles: dict[str, str] = {}
             for elem in f_root.iter():
                 tag = elem.tag.split("}")[-1]
                 if tag == "Attribute":
@@ -431,28 +470,36 @@ def parse_object_metadata(bsl_rel_path: str, config_dir: Path) -> dict:
                     title_el = elem.find(".//{*}Title//{*}content")
                     if a_name and title_el is not None and title_el.text:
                         field_synonyms[a_name] = title_el.text.strip()
+                elif tag == "Command":
+                    c_name = elem.attrib.get("name", "")
+                    title_el = elem.find(".//{*}Title//{*}content")
+                    if c_name and title_el is not None and title_el.text:
+                        cmd_titles[c_name] = title_el.text.strip()
 
             for elem in f_root.iter():
                 tag = elem.tag.split("}")[-1]
-                if tag in ("InputField", "CheckBoxField", "Button", "RadioButtonField"):
+                if tag in tracked_tags:
                     name_attr = elem.attrib.get("name", "")
                     title_el = elem.find(".//{*}Title//{*}content")
                     data_el = elem.find(".//{*}DataPath")
+                    cmd_el = elem.find(".//{*}CommandName")
                     title = title_el.text.strip() if title_el is not None and title_el.text else ""
                     dpath = data_el.text.strip() if data_el is not None and data_el.text else ""
+                    cmd_name = cmd_el.text.strip() if cmd_el is not None and cmd_el.text else ""
 
+                    if not title and cmd_name:
+                        title = cmd_titles.get(cmd_name.split(".")[-1], "")
                     if not title and dpath:
-                        last_seg = dpath.split(".")[-1]
-                        title = field_synonyms.get(last_seg, "")
+                        title = field_synonyms.get(dpath.split(".")[-1], "")
 
-                    if title or dpath:
+                    if title or dpath or cmd_name:
                         disp_title = f"«{title}»" if title else "«(без заголовка)»"
-                        meta["form_elements"].append(
-                            f"{tag}: {disp_title} (Путь: `{dpath}`, Имя: `{name_attr}`)"
-                        )
+                        ref = f"Путь: `{dpath}`" if dpath else (f"Команда: `{cmd_name}`" if cmd_name else "")
+                        suffix = f"{ref}, Имя: `{name_attr}`" if ref else f"Имя: `{name_attr}`"
+                        meta["form_elements"].append(f"{tag}: {disp_title} ({suffix})")
         except ET.ParseError:
             pass
-    meta["form_elements"] = list(dict.fromkeys(meta["form_elements"]))[:40]
+    meta["form_elements"] = list(dict.fromkeys(meta["form_elements"]))[:60]
 
     obj_module = obj_dir / "Ext" / "ObjectModule.bsl"
     if obj_module.exists():
