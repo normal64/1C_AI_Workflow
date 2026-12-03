@@ -119,12 +119,6 @@ def _collect_new_object_modules(obj_spec: str, config_dir: Path) -> list[str]:
 
 
 def parse_diff(diff_path: Path, config_dir: Path) -> tuple[dict[str, list[int]], list[str]]:
-    """
-    Парсит отчёт сравнения 1С (diff.txt) или unified diff.
-    Возвращает кортеж:
-    1) {путь_bsl: [изменённые_строки]} ([-1] означает новый модуль целиком)
-    2) список изменений метаданных без кода (типы, реквизиты, реквизиты форм).
-    """
     changes: dict[str, list[int]] = {}
     meta_changes: list[str] = []
     if not diff_path.exists():
@@ -163,16 +157,18 @@ def parse_diff(diff_path: Path, config_dir: Path) -> tuple[dict[str, list[int]],
     current_bsl: str | None = None
     in_help = False
     pending_meta_node: str | None = None
+    pending_meta_indent: int = -1
     pending_meta_details: list[str] = []
 
     def flush_meta() -> None:
-        nonlocal pending_meta_node, pending_meta_details
+        nonlocal pending_meta_node, pending_meta_indent, pending_meta_details
         if pending_meta_node:
             if pending_meta_details:
                 meta_changes.append(f"`{pending_meta_node}`: " + " | ".join(pending_meta_details))
             else:
                 meta_changes.append(f"`{pending_meta_node}`")
         pending_meta_node = None
+        pending_meta_indent = -1
         pending_meta_details = []
 
     node_re = re.compile(r"^(\t*)\-\s+(\*\*\*|\-\->|<\-\-|\^)\s*(.+)$")
@@ -188,10 +184,12 @@ def parse_diff(diff_path: Path, config_dir: Path) -> tuple[dict[str, list[int]],
 
         m_node = node_re.match(line)
         if m_node:
-            flush_meta()
             indent = len(m_node.group(1))
             marker = m_node.group(2)
             label = m_node.group(3).strip()
+
+            if pending_meta_node and indent <= pending_meta_indent:
+                flush_meta()
 
             while stack and stack[-1][0] >= indent:
                 stack.pop()
@@ -200,6 +198,11 @@ def parse_diff(diff_path: Path, config_dir: Path) -> tuple[dict[str, list[int]],
             current_bsl = None
             in_help = any("Справочная информация" in item[1] for item in stack)
             if in_help:
+                continue
+
+            if pending_meta_node and indent > pending_meta_indent:
+                if marker in ("-->", "<--"):
+                    pending_meta_details.append(f"{marker} {label}")
                 continue
 
             if marker == "<--":
@@ -215,6 +218,7 @@ def parse_diff(diff_path: Path, config_dir: Path) -> tuple[dict[str, list[int]],
             elif marker == "***":
                 if any(x in label for x in (".Реквизит.", ".Измерение.", ".Ресурс.")):
                     pending_meta_node = label
+                    pending_meta_indent = indent
             continue
 
         m_mod = mod_re.match(line)
@@ -258,7 +262,6 @@ def parse_diff(diff_path: Path, config_dir: Path) -> tuple[dict[str, list[int]],
 
 
 def extract_affected_procedures(bsl_path: Path, changed_lines: list[int]) -> list[dict]:
-    """Извлекает задетые процедуры целиком до КонецПроцедуры/КонецФункции."""
     if not bsl_path.exists():
         return []
 
@@ -290,11 +293,11 @@ def extract_affected_procedures(bsl_path: Path, changed_lines: list[int]) -> lis
             proc_end = idx
             if any(proc_start <= cl <= proc_end for cl in changed_lines):
                 total_len = proc_end - proc_start + 1
-                if total_len > 350:
+                if total_len > 120:
                     first_chg = min(cl for cl in changed_lines if proc_start <= cl <= proc_end)
                     last_chg = max(cl for cl in changed_lines if proc_start <= cl <= proc_end)
                     s = max(proc_start, first_chg - 25)
-                    e = min(proc_end, last_chg + 65)
+                    e = min(proc_end, last_chg + 35)
                 else:
                     s, e = proc_start, proc_end
 
@@ -325,7 +328,6 @@ def extract_affected_procedures(bsl_path: Path, changed_lines: list[int]) -> lis
 def find_reverse_dependencies(
     procs: list, exclude_file: Path, config_dir: Path, limit: int = 25
 ) -> list[str]:
-    """Ищет точки вызова только для экспортных процедур."""
     valid_names = []
     for p in procs:
         if isinstance(p, dict):
@@ -362,7 +364,6 @@ def find_reverse_dependencies(
 
 
 def parse_object_metadata(bsl_rel_path: str, config_dir: Path) -> dict:
-    """Извлекает обязательные реквизиты, регистры, заголовки форм (с синонимами) и проверки."""
     meta = {
         "synonym": "",
         "required_fields": [],

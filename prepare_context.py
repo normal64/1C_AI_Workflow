@@ -11,15 +11,9 @@ from parser_1c import (
 )
 
 CONFIG_DIR = Path("config-dump")
+DIFF_TXT = Path("input/diff.txt")
+DIFF_GIT = Path("input/config.diff")
 TASKS_DIR = Path("tasks")
-
-
-def resolve_diff_file() -> Path:
-    txt_diff = Path("input/diff.txt")
-    cfg_diff = Path("input/config.diff")
-    if txt_diff.exists() and txt_diff.stat().st_size > 0:
-        return txt_diff
-    return cfg_diff
 
 
 def build_cards() -> None:
@@ -27,8 +21,12 @@ def build_cards() -> None:
     for old_file in TASKS_DIR.glob("*.md"):
         old_file.unlink()
 
-    diff_file = resolve_diff_file()
+    diff_file = DIFF_TXT if (DIFF_TXT.exists() and DIFF_TXT.stat().st_size > 0) else DIFF_GIT
     diff_data, meta_changes = parse_diff(diff_file, CONFIG_DIR)
+
+    if not diff_data and not meta_changes:
+        print("ERROR: Изменения не найдены. Проверьте input/diff.txt и config-dump/.")
+        raise SystemExit(1)
 
     index_lines = [f"# Индекс изменений конфигурации для тестирования (источник: `{diff_file}`)\n"]
 
@@ -38,8 +36,7 @@ def build_cards() -> None:
             index_lines.append(f"- {mc}")
         index_lines.append("")
 
-    if diff_data:
-        index_lines.append("## Изменённые модули и объекты")
+    index_lines.append("## Изменённые модули и объекты")
 
     for idx, (rel_path, changed_lines) in enumerate(diff_data.items(), start=1):
         full_path = CONFIG_DIR / rel_path
@@ -78,10 +75,7 @@ def build_cards() -> None:
         (TASKS_DIR / card_name).write_text("\n".join(card_md), encoding="utf-8")
 
     (TASKS_DIR / "INDEX.md").write_text("\n".join(index_lines), encoding="utf-8")
-    print(
-        f"Готово! Источник: {diff_file}. Карточек модулей: {len(diff_data)}, "
-        f"изменений метаданных: {len(meta_changes)} в папке {TASKS_DIR}/"
-    )
+    print(f"SUCCESS: Сформировано карточек: {len(diff_data)}, изменений метаданных: {len(meta_changes)} в {TASKS_DIR}/")
 
 
 if __name__ == "__main__":
