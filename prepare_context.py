@@ -1,7 +1,8 @@
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+BASE_DIR = Path(__file__).resolve().parent
+sys.path.insert(0, str(BASE_DIR))
 
 from parser_1c import (
     parse_diff,
@@ -10,10 +11,10 @@ from parser_1c import (
     parse_object_metadata,
 )
 
-CONFIG_DIR = Path("config-dump")
-DIFF_TXT = Path("input/diff.txt")
-DIFF_GIT = Path("input/config.diff")
-TASKS_DIR = Path("tasks")
+CONFIG_DIR = BASE_DIR / "config-dump"
+DIFF_TXT = BASE_DIR / "input" / "diff.txt"
+DIFF_GIT = BASE_DIR / "input" / "config.diff"
+TASKS_DIR = BASE_DIR / "tasks"
 
 
 def build_cards() -> None:
@@ -28,7 +29,8 @@ def build_cards() -> None:
         print("ERROR: Изменения не найдены. Проверьте input/diff.txt и config-dump/.")
         raise SystemExit(1)
 
-    index_lines = [f"# Индекс изменений конфигурации для тестирования (источник: `{diff_file}`)\n"]
+    rel_diff = diff_file.relative_to(BASE_DIR).as_posix()
+    index_lines = [f"# Индекс изменений конфигурации для тестирования (источник: `{rel_diff}`)\n"]
 
     if meta_changes:
         index_lines.append("## Изменения метаданных и типов (без изменения модулей)")
@@ -75,7 +77,7 @@ def build_cards() -> None:
         (TASKS_DIR / card_name).write_text("\n".join(card_md), encoding="utf-8")
 
     (TASKS_DIR / "INDEX.md").write_text("\n".join(index_lines), encoding="utf-8")
-    print(f"SUCCESS: Сформировано карточек: {len(diff_data)}, изменений метаданных: {len(meta_changes)} в {TASKS_DIR}/")
+    print(f"SUCCESS: Сформировано карточек: {len(diff_data)}, изменений метаданных: {len(meta_changes)} в {TASKS_DIR.name}/")
 
 
 if __name__ == "__main__":
