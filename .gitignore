@@ -1,5 +1,4 @@
-config-dump/*
-tasks/*config-dump/
+config-dump/
 input/
 tasks/
 TEST_PLAN.md

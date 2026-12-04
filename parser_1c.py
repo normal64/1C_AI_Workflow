@@ -236,6 +236,8 @@ def parse_diff(diff_path: Path, config_dir: Path) -> tuple[dict[str, list[int]],
             if pending_meta_node and indent > pending_meta_indent:
                 if marker in ("-->", "<--"):
                     pending_meta_details.append(f"{marker} {label}")
+                elif marker == "***":
+                    pending_meta_details.append(f"[{label}]")
                 continue
 
             if marker == "<--":
@@ -501,11 +503,15 @@ def parse_object_metadata(bsl_rel_path: str, config_dir: Path) -> dict:
                     if not title and dpath:
                         title = field_synonyms.get(dpath.split(".")[-1], "")
 
+                    ro_el = elem.find(".//{*}ReadOnly")
+                    is_ro = ro_el is not None and ro_el.text and ro_el.text.strip().lower() == "true"
+                    ro_mark = " [Только просмотр]" if is_ro else ""
+
                     if title or dpath or cmd_name:
                         disp_title = f"«{title}»" if title else "«(без заголовка)»"
                         ref = f"Путь: `{dpath}`" if dpath else (f"Команда: `{cmd_name}`" if cmd_name else "")
                         suffix = f"{ref}, Имя: `{name_attr}`" if ref else f"Имя: `{name_attr}`"
-                        meta["form_elements"].append(f"{tag}: {disp_title} ({suffix})")
+                        meta["form_elements"].append(f"{tag}: {disp_title}{ro_mark} ({suffix})")
         except ET.ParseError:
             pass
     meta["form_elements"] = list(dict.fromkeys(meta["form_elements"]))[:60]
