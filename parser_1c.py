@@ -335,13 +335,21 @@ def extract_affected_procedures(bsl_path: Path, changed_lines: list[int]) -> lis
                     last_chg = max(cl for cl in changed_lines if proc_start <= cl <= proc_end)
                     s = max(proc_start, first_chg - 25)
                     e = min(proc_end, last_chg + 35)
+                    header_end = min(proc_start + 14, s - 1)
+                    code_parts = []
+                    if header_end >= proc_start:
+                        code_parts.extend(f"  {i}: {lines[i - 1]}" for i in range(proc_start, header_end + 1))
+                        code_parts.append(f"  ... [пропущено {s - header_end - 1} строк] ...")
+                    code_parts.extend(
+                        f"{'>' if i in changed_lines else ' '} {i}: {lines[i - 1]}"
+                        for i in range(s, e + 1)
+                    )
+                    code_slice = "\n".join(code_parts)
                 else:
-                    s, e = proc_start, proc_end
-
-                code_slice = "\n".join(
-                    f"{'>' if i in changed_lines else ' '} {i}: {lines[i - 1]}"
-                    for i in range(s, e + 1)
-                )
+                    code_slice = "\n".join(
+                        f"{'>' if i in changed_lines else ' '} {i}: {lines[i - 1]}"
+                        for i in range(proc_start, proc_end + 1)
+                    )
                 blocks.append({
                     "name": proc_name,
                     "start": s,
