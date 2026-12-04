@@ -346,6 +346,7 @@ def extract_affected_procedures(bsl_path: Path, changed_lines: list[int]) -> lis
                     )
                     code_slice = "\n".join(code_parts)
                 else:
+                    s, e = proc_start, proc_end
                     code_slice = "\n".join(
                         f"{'>' if i in changed_lines else ' '} {i}: {lines[i - 1]}"
                         for i in range(proc_start, proc_end + 1)
